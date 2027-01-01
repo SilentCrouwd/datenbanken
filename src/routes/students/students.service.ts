@@ -3,7 +3,7 @@ import logger from "../../logging/logging.service.js";
 import { addCourseToStudentToDb } from "../courses/courses.db.service.js";
 import {
   deleteStudentFromDb,
-  getStudentFromDb,
+  getStudentByIdFromDb,
   getStudentsFromDb,
   postStudentToDb,
   updateStudentToDb,
@@ -20,7 +20,7 @@ export async function getStudents() {
 }
 
 export async function getStudentById(studentId: string) {
-  const student = await getStudentFromDb(studentId);
+  const student = await getStudentByIdFromDb(studentId);
   if (!student) {
     logger.error("Keine Studenten gefunden");
     throw new HttpException(404, "keine Studenten gefunden");

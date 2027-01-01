@@ -1,24 +1,23 @@
 import { HttpException } from "../../logging/errors/HttpException.js";
 import logger from "../../logging/logging.service.js";
+import { getStudentsByCourseIdFromDb } from "../students/students.db.service.js";
 import {
   getCoursesFromDb,
   getCourseFromDbById,
   postCourseToDb,
   updateCourseToDb,
   deleteCourseFromDb,
-  getStudentsByCourseIdFromDb,
   addStudentToCourseToDb,
   deleteStudentFromCourseInDb,
 } from "./courses.db.service.js";
 import type {
   addStudentToCourseDto,
- 
   CreateCoursesDto,
 } from "./courses.interface.js";
 import type { Course } from "./couses.model.js";
 
 export async function getCourses(): Promise<Course> {
-  return await getCoursesFromDb();
+  return (await getCoursesFromDb()) as Course;
 }
 export async function getCoursesById(id: string) {
   if (!id) {
@@ -45,7 +44,7 @@ export async function getStudentsByCourseId(courseId: string) {
     logger.info("course id is required");
     throw new HttpException(404, "course id is required");
   }
-  return getStudentsByCourseIdFromDb(courseId);
+  return await getStudentsByCourseIdFromDb(courseId);
 }
 export async function updateCourse(
   courseId: string,

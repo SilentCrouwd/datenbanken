@@ -4,11 +4,8 @@ import {
 } from "../course-student/course-students.model.js";
 import { supabase } from "../../db/db.js";
 import logger from "../../logging/logging.service.js";
-import { StudentModel, type Student } from "../students/student.model.js";
-import type {
-  addCourseToStudentDTO,
-  student,
-} from "../students/students.interface.js";
+import { type Student } from "../students/student.model.js";
+import type { addCourseToStudentDTO } from "../students/students.interface.js";
 import type {
   addStudentToCourseDto,
   course,
@@ -16,6 +13,7 @@ import type {
 } from "./courses.interface.js";
 import { CourseModel, type Course } from "./couses.model.js";
 import { insertCourseStudent } from "../course-student/course-students.db.service.js";
+import { Types, type PipelineStage } from "mongoose";
 
 async function getCoursesFromSupabase() {
   console.log("Fetching Courses from Supabase");
@@ -24,6 +22,7 @@ async function getCoursesFromSupabase() {
     logger.error("ErrorMessage", error);
     throw error;
   } else {
+    console.log("Fetched from Supabase");
     return course;
   }
 }
@@ -92,20 +91,6 @@ async function deleteCourseFromSupabase(courseId: string): Promise<void> {
   }
 }
 
-async function getStudentsByCourseIdFromSupabase(
-  courseId: string,
-): Promise<{ students: student }[] | null> {
-  const { data, error } = await supabase
-    .from("course_student")
-    .select("students:Students(*),course(name)")
-    .eq("course_id", courseId);
-  if (error) {
-    logger.error("ErrorMessage", error);
-    throw error;
-  }
-
-  return data;
-}
 async function addStudentToCourseInSupabase(
   courseId: string,
   addStudentToCourseData: addStudentToCourseDto,
@@ -147,23 +132,23 @@ async function addCourseToStudentInSupabase(
 }
 
 async function getCoursesFromMongoDb(): Promise<Course | null> {
-  const courses = await CourseModel.find().populate("student").exec();
-  return courses;
+  const courses = await CourseModel.aggregate(buildAggregateCourse()).exec();
+  console.log("Fetched from MongoDb");
+  return courses as Course;
 }
 
 async function createCourseInMongoDb(
   courseData: CreateCoursesDto,
 ): Promise<Course> {
   const course = new CourseModel({ name: courseData.name });
-  return await course.save();
+  return (await course.save()) as Course;
 }
-async function getCourseFromMongoDbById(
+export async function getCourseFromMongoDbById(
   courseId: string,
 ): Promise<Course | null> {
-  const course = await CourseModel.findById(courseId)
-    .populate("student")
-    .exec();
-  return course;
+  const result = await CourseModel.aggregate(buildAggregateCourse(courseId));
+
+  return result as Course;
 }
 async function updateCourseInMongoDb(
   courseId: string,
@@ -176,7 +161,7 @@ async function updateCourseInMongoDb(
     },
     { returnDocument: "after", runValidators: true }, //Neu in Mongoose NEW ist. Zeigt UpdatedValue an
   );
-  return updatedCourse;
+  return updatedCourse as Course;
 }
 async function deleteCourseFromMongoDb(courseId: string): Promise<void | null> {
   return await CourseModel.findByIdAndDelete({ _id: courseId });
@@ -186,33 +171,123 @@ async function addStudentToCourseInMongoDb(
   addStudentToCourseData: addStudentToCourseDto,
 ): Promise<Course_Student | null> {
   const updatedCourse = await insertCourseStudent(
-    courseId,
     addStudentToCourseData.studentId,
+    courseId,
   );
 
   return updatedCourse;
 }
-//  es ist nur add To student auf die neue DB angepasst den rest muss ich ncoh mchan
-
 async function addCourseToStudentInMongoDb(
   studentId: string,
   addCourseToStudentData: addCourseToStudentDTO,
 ): Promise<Student | null> {
   const updatedStudent = await insertCourseStudent(
-    addCourseToStudentData.courseId,
     studentId,
+    addCourseToStudentData.courseId,
   );
-  return updatedStudent;
+  return updatedStudent as Student;
 }
 
+function buildAggregateCourse(courseId?: string): PipelineStage[] {
+  const pipeline = [];
+
+  if (courseId) {
+    pipeline.push({
+      $match: { _id: new Types.ObjectId(courseId) },
+    });
+  }
+  pipeline.push(
+    {
+      $lookup: {
+        from: "course_students",
+        localField: "_id",
+        foreignField: "courseId",
+        as: "result",
+      },
+    },
+    {
+      $unwind: {
+        path: "$result",
+        preserveNullAndEmptyArrays: true,
+      },
+    },
+    {
+      $lookup: {
+        from: "students",
+        localField: "result.studentId",
+        foreignField: "_id",
+        as: "students",
+      },
+    },
+    {
+      $unwind: {
+        path: "$students",
+        preserveNullAndEmptyArrays: true,
+      },
+    },
+    {
+      $group: {
+        _id: "$_id",
+        name: {
+          $first: "$name",
+        },
+        students: {
+          $push: "$students",
+        },
+      },
+    },
+  );
+  return pipeline;
+}
+async function deleteStudentFromCourseInMongoDb(
+  courseId: string,
+  studentId: string,
+): Promise<void> {
+  await Course_StudentModel.findOneAndDelete({
+    studentId: studentId,
+    courseId: courseId,
+  });
+}
+
+const isMongoDb = process.env.DATABASE === "mongoDb";
+
+const getCoursesFromDb = isMongoDb
+  ? getCoursesFromMongoDb
+  : getCoursesFromSupabase;
+
+const getCourseFromDbById = isMongoDb
+  ? getCourseFromMongoDbById
+  : getCourseFromSupabaseById;
+
+const postCourseToDb = isMongoDb ? createCourseInMongoDb : postCourseInSupabase;
+
+const updateCourseToDb = isMongoDb
+  ? updateCourseInMongoDb
+  : updateCourseInSupabase;
+
+const deleteCourseFromDb = isMongoDb
+  ? deleteCourseFromMongoDb
+  : deleteCourseFromSupabase;
+
+const addStudentToCourseToDb = isMongoDb
+  ? addStudentToCourseInMongoDb
+  : addStudentToCourseInSupabase;
+
+const deleteStudentFromCourseInDb = isMongoDb
+  ? deleteStudentFromCourseInMongoDb
+  : deleteStudentFromCourseInSupabase;
+
+const addCourseToStudentToDb = isMongoDb
+  ? addCourseToStudentInMongoDb
+  : addCourseToStudentInSupabase;
+
 export {
-  getCoursesFromMongoDb as getCoursesFromDb,
-  getCourseFromMongoDbById as getCourseFromDbById,
-  createCourseInMongoDb as postCourseToDb,
-  updateCourseInMongoDb as updateCourseToDb,
-  deleteCourseFromMongoDb as deleteCourseFromDb,
-  getStudentsByCourseIdFromSupabase as getStudentsByCourseIdFromDb,
-  addStudentToCourseInMongoDb as addStudentToCourseToDb,
-  deleteStudentFromCourseInSupabase as deleteStudentFromCourseInDb,
-  addCourseToStudentInMongoDb as addCourseToStudentToDb,
+  getCoursesFromDb,
+  getCourseFromDbById,
+  postCourseToDb,
+  updateCourseToDb,
+  deleteCourseFromDb,
+  addStudentToCourseToDb,
+  deleteStudentFromCourseInDb,
+  addCourseToStudentToDb,
 };
